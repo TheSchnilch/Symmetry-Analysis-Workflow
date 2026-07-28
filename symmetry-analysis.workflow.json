@@ -1,0 +1,60 @@
+{
+  "kind": "open-kritt-workflow",
+  "version": 1,
+  "workflow": {
+    "name": "Symmetry Analysis",
+    "description": "Two step symmetry analysis",
+    "levels": [
+      {
+        "depth": 0,
+        "multiOutput": true,
+        "consumesAll": false,
+        "outputFormat": {
+          "pair_label": "string",
+          "forward_line": "number",
+          "inverse_line": "number",
+          "shared_state": "array",
+          "forward_checks": "array",
+          "inverse_checks": "array",
+          "operation_domain": "string",
+          "forward_file_path": "string",
+          "inverse_file_path": "string",
+          "actor_and_entrypoints": "string",
+          "forward_state_updates": "array",
+          "inverse_state_updates": "array",
+          "forward_operation_name": "string",
+          "inverse_operation_name": "string",
+          "production_reachability": "string"
+        },
+        "steps": [
+          {
+            "name": "Discover Inverse Operation Pairs",
+            "content": "OBJECTIVE: Enumerate pairs of functions in the checked-out repository `{{repo_full}}` at commit `{{commit_sha}}` where one function performs an operation and another performs its logical inverse or complement over the same underlying state or asset. Classic examples: borrow/repay, deposit/withdraw, buy/sell, lock/unlock, mint/burn, stake/unstake, add/remove, credit/debit, escrow/release, open/close, increase/decrease. Emit one record per distinct inverse pair.\n\nSCOPE AND INPUTS: Review the production source in `{{repo_scope}}` within `{{workspace_root}}` (layout: `{{workspace_layout}}`). Use `{{configuration}}` and `{{dependencies}}` only to judge which modules are active. EXCLUDE tests, mocks, fixtures, examples, benchmarks, generated code, and dead/unreachable code unless they are the only production implementation.\n\nANALYSIS:\n1. Find candidate inverse function pairs using complementary names, opposing events, or opposite state updates.\n2. Confirm whether each pair operates on the same underlying state. However, if two functions are clearly intended to be inverses but update different or nonmatching state, still pair them.\n3. For each pair, collect all information required by the output fields below, including locations, checks, state updates, shared state, actors, entry points, and production reachability.\n\nOUTPUT FIELDS:\n- pair_label: short human name for the pair, e.g. \"deposit/withdraw on vault balance\".\n- operation_domain: the asset or state class involved (e.g. \"user collateral balance\", \"ERC20 token supply\").\n- forward_operation_name / forward_file_path / forward_line: the defining symbol and its exact location for the forward side.\n- forward_checks: array of strings, each a guard the forward side enforces with its file:line (e.g. \"require amount >= MIN_DEPOSIT at Vault.sol:120\").\n- forward_state_updates: array of strings describing the state writes the forward side performs with file:line.\n- inverse_operation_name / inverse_file_path / inverse_line: same for the inverse side.\n- inverse_checks / inverse_state_updates: same shape as the forward equivalents, for the inverse side.\n- shared_state: array of strings naming the shared state variables/storage/tables both sides operate on.\n- actor_and_entrypoints: who can call each side and through which entry points/trust boundary.\n- production_reachability: evidence (config flags, route/registration, exports) that both functions are live in production."
+          }
+        ]
+      },
+      {
+        "depth": 1,
+        "multiOutput": true,
+        "consumesAll": false,
+        "outputFormat": {
+          "line": "number",
+          "summary": "string",
+          "file_path": "string",
+          "explanation": "string",
+          "exploitable": "boolean",
+          "trigger_flow": "array",
+          "malicious_actor": "string",
+          "vulnerability_type": "string",
+          "malicious_input_example": "string"
+        },
+        "steps": [
+          {
+            "name": "Analyze Pair Symmetry And Confirm Findings",
+            "content": "OBJECTIVE: You are given ONE inverse operation pair discovered in the previous stage. Determine whether the forward and inverse operations enforce symmetric invariants, and report a concrete vulnerability only when an asymmetry allows an actor to undo, bypass, or unbalance the intended state transition. The canonical bug: the forward side enforces a guard the inverse side omits (or vice versa) — e.g. deposit checks a minimum but withdraw never checks a minimum remaining amount, or borrow enforces a collateral/solvency check that repay-adjacent accounting fails to unwind, or mint updates supply bookkeeping that burn does not.\n\nINPUTS FOR THIS PAIR (from the discovery stage):\n- Pair label: {{pair_label}}; operation domain: {{operation_domain}}.\n- Forward operation: {{forward_operation_name}} at {{forward_file_path}}:{{forward_line}}. Forward guards: {{forward_checks}}. Forward state writes: {{forward_state_updates}}.\n- Inverse operation: {{inverse_operation_name}} at {{inverse_file_path}}:{{inverse_line}}. Inverse guards: {{inverse_checks}}. Inverse state writes: {{inverse_state_updates}}.\n- Shared state: {{shared_state}}. Actors/entry points: {{actor_and_entrypoints}}. Production reachability: {{production_reachability}}.\n\nANALYSIS:\n1. Re-read both functions in the checked-out source at the cited locations; do not rely solely on the summarized checks above — confirm them against the actual code.\n2. Build the invariants the pair is meant to preserve (e.g. \"sum of balances stays consistent\", \"a position can never leave dust below MIN\", \"you cannot withdraw more than you deposited\", \"authorization required to move funds\").\n3. Compare the two sides for asymmetry: a minimum/maximum/remaining-amount check present on one side and absent on the other; a bookkeeping/state update done on one side but not reversed on the other; access-control or allowance enforced on one side only; rounding/ordering differences; missing reentrancy/pause guard on one side; unit or sign mismatches in the shared state math.\n4. Trace an actor-controlled path from an entry point through the weaker side to the state corruption, then to concrete impact (fund loss, insolvency, stuck/locked funds, supply inflation, bypassed limits, accounting drift).\n5. Confirm reachability under {{configuration}} and the stated production path; exclude test/mocks/dead code.\n\nEVIDENCE THRESHOLD: Report a finding only with a supported chain from a realistic actor and controlled input to the vulnerable operation and a concrete security impact, citing exact file:line for the missing/asymmetric check and for the state it corrupts, plus a minimal triggering sequence. If the pair is actually symmetric, the missing check is enforced elsewhere on the path, or the impact is not security-relevant, return a no-finding stub: set summary to \"No finding\" and exploitable to false, leave file_path empty, line 0, and trigger_flow an empty array.\n\nOUTPUT FIELDS (populate fully for a real finding):\n- summary: one-line description of the asymmetry and its impact.\n- explanation: detailed reasoning — the intended invariant, which side omits which check, why existing checks do not prevent the trigger, and what the attacker gains or disrupts.\n- vulnerability_type: e.g. \"missing minimum-remaining check\", \"asymmetric accounting / balance underflow\", \"missing authorization on inverse operation\".\n- file_path: path of the function/line holding the missing or asymmetric guard (typically the weaker side).\n- line: the exact line number of that weakness.\n- trigger_flow: ordered array of file:line steps from the entry point through the state change to impact.\n- malicious_input_example: a minimal concrete input or call sequence that triggers the imbalance.\n- malicious_actor: the realistic actor (e.g. \"any external caller / borrower / unprivileged user\").\n- exploitable: true if the chain is concretely demonstrable under scope, false otherwise."
+          }
+        ]
+      }
+    ]
+  }
+}
